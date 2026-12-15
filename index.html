@@ -24,15 +24,21 @@
 .start-guide:hover .dismiss,.start-guide .dismiss:focus-visible,.start-guide .dismiss:hover{opacity:1;border-color:#d6b775}
 @media(max-width:1050px){.layout{grid-template-columns:var(--psm-width,230px) minmax(0,1fr)}}
 @media(max-width:650px){.layout{display:block}.psm-width-handle{display:none}.start-guide{flex-wrap:wrap}.psm-scroll{height:var(--psm-height,240px)}}
+ .mod-search{position:relative;display:grid;gap:3px}
+.mod-search input{width:100%}
+#modOptions{position:absolute;top:calc(100% - 12px);left:0;right:0;max-height:220px;overflow:auto;background:white;border:1px solid var(--line);border-radius:6px;box-shadow:0 5px 16px #18283a30;z-index:5}
+#modOptions[hidden]{display:none}
+#modOptions [role=option]{padding:7px 9px;cursor:pointer;overflow-wrap:anywhere;color:var(--ink)}
+#modOptions [role=option]:hover,#modOptions [aria-selected=true]{background:#dceff0}
 </style></head><body>
-<header><div class="brand">Spectra Studio <span class="version">v1.3</span></div><div class="sub">PSM-driven tandem mass spectrum visualization</div><div class="spacer"></div><button id="help">Guide / 使い方</button><button id="demo">Synthetic demo</button></header>
+<header><div class="brand">Spectra Studio <span class="version">v1.4</span></div><div class="sub">PSM-driven tandem mass spectrum visualization</div><div class="spacer"></div><button id="help">Guide / 使い方</button><button id="demo">Synthetic demo</button></header>
 <div class="toolbar"><button class="primary" id="loadPSM">1 · Load PSM data</button><input hidden type="file" id="psmFile" accept=".csv,.tsv,.txt,.xls,.xlsx,.mzid,.mzidentml,.mztab,.pdresult,.msf"><button class="primary" id="loadSpec">2 · Load spectra</button><input hidden multiple type="file" id="specFile" accept=".mgf,.txt,.csv,.tsv,.dta,.xls,.xlsx,.mzml"><button id="clear">Clear data</button><span id="status" class="status">No data loaded</span></div>
 <section id="startGuide" class="start-guide" aria-label="Getting started">
 <div class="guide-step"><b>① Load PSM data</b><br>PSM の表（XLSX、CSV、TSV）や PD の .pdResult / .msf、mzIdentML、mzTab を選択します。</div>
 <div class="guide-step"><b>② Load spectra</b><br>MGF、mzML、ピークリストを選択します。埋め込みスペクトルがある場合は自動で読み込みます。</div>
 <button class="dismiss" id="dismissGuide" title="ガイドを閉じる" aria-label="初回ガイドを閉じる">×</button></section>
 <div class="layout"><aside class="panel psm-panel"><div class="ph">PSM browser <span id="count"></span></div><div class="pad"><input id="search" class="search" placeholder="Search sequence, protein, scan, ID…"><div class="field"><select id="matchFilter" style="flex:1"><option value="all">All PSMs</option><option value="matched">With spectrum</option><option value="unmatched">Without spectrum</option></select></div><div class="psm-filters">
-<label>Modification type<select id="modFilter"><option value="">All modifications</option><option value="__none">Unmodified</option></select></label>
+<div class="mod-search"><label for="modFilter">Modification type</label><input id="modFilter" type="text" placeholder="Type a modification, e.g. phos" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="modOptions" aria-expanded="false"><div id="modOptions" role="listbox" hidden></div><div class="small">Free text · case-insensitive partial match</div></div>
 <label>MS/MS count per peptidoform<div class="range"><input id="msMin" type="number" min="0" step="1" placeholder="Min" aria-label="Minimum MS/MS count"><input id="msMax" type="number" min="0" step="1" placeholder="Max" aria-label="Maximum MS/MS count"></div></label>
 <button id="resetFilters">Clear filters</button></div>
 <div class="field"><button id="prev">← Previous</button><button id="next">Next →</button></div><div class="small">Click a column header to sort. Drag the right edge or the list’s bottom corner to resize. MS/MS count is the number of distinct scans per sequence, modification and charge.</div></div><div class="psm-width-handle" id="psmWidth" role="separator" aria-orientation="vertical" aria-label="Resize PSM browser" tabindex="0"></div><div class="scroll psm-scroll" id="psmScroll"><table><thead><tr><th data-sort="id" tabindex="0">PSM</th><th data-sort="seq" tabindex="0">Sequence</th><th data-sort="mod" tabindex="0">Modification</th><th data-sort="scan" tabindex="0">Scan</th><th data-sort="charge" tabindex="0">z</th><th data-sort="msCount" tabindex="0">MS/MS n</th><th data-sort="linked" tabindex="0">Linked</th></tr></thead><tbody id="psmRows"></tbody></table></div><div id="pagebar" class="pad field"><button id="pagePrev">‹</button><span id="pageInfo"></span><button id="pageNext">›</button></div></aside>
@@ -67,23 +73,23 @@ function parsePSMs(text){let rows=parseDelimited(text);if(rows.length<2)throw Er
 function scanInfo(meta){let title=meta.TITLE||'',id=meta.SCANS||meta.SCAN||'',scan=clean(id).match(/^\d+/)?.[0]||title.match(/(?:\bscan(?:s|\s*number)?\s*[=: ]\s*)(\d+)/i)?.[1]||'';let file=meta.RAWFILE||meta.FILENAME||meta.FILE||title.match(/(?:File|RawFile)\s*[:=]\s*"?([^";,]+?\.raw)/i)?.[1]||title.match(/([^\s";,=]+\.raw)\b/i)?.[1]||'';let dot=title.match(/^(.*?)\.(\d+)\.(\d+)\.(\d+)(?:\s|$)/);if(dot){scan=scan||dot[2];file=file||dot[1]}return {scan,file}}
 function parseMGF(text,name){let out=[],m=null,peaks=[];for(let l of text.split(/\r?\n/)){l=l.trim();if(/^BEGIN IONS/i.test(l)){m={};peaks=[]}else if(/^END IONS/i.test(l)&&m){if(peaks.length){let s=scanInfo(m);out.push({name,title:m.TITLE||'Spectrum '+(out.length+1),...s,precursor:parseFloat(m.PEPMASS)||0,charge:parseInt(m.CHARGE)||0,peaks:peaks.sort((a,b)=>a.mz-b.mz),meta:m})}m=null}else if(m){let kv=l.match(/^([A-Za-z_]+)=(.*)$/);if(kv)m[kv[1].toUpperCase()]=kv[2];else{let a=l.split(/\s+/),mz=Number(a[0]),int=Number(a[1]);if(Number.isFinite(mz)&&mz>0&&Number.isFinite(int)&&int>=0)peaks.push({mz,int})}}}return out}
 function parsePeakList(text,name){let peaks=[],lines=text.replace(/^\uFEFF/,'').split(/\r?\n/),dta=/\.dta$/i.test(name),header=null;for(let line of lines){let a=line.trim().split(/[\t,;\s]+/);if(a.length<2)continue;let mz=Number(a[0]),int=Number(a[1]);if(!Number.isFinite(mz)||!Number.isFinite(int)||mz<=0||int<0)continue;if(dta&&!header){header=[mz,int];continue}peaks.push({mz,int})}if(!peaks.length)throw Error('No numeric peak list: '+name);let dot=name.match(/^(.*?)\.(\d+)\.(\d+)\.(\d+)\./);return [{name,title:name,scan:dot?.[2]||'',file:dot?.[1]||'',charge:header?.[1]||0,precursor:header?(header[0]+(header[1]-1)*PROTON)/header[1]:0,peaks:peaks.sort((a,b)=>a.mz-b.mz),meta:{}}]}
-let scanIndex=new Map(),psmFileIndex=new Map(),psmStats=[];
+let scanIndex=new Map(),psmFileIndex=new Map(),psmStats=[],modSuggestions=[];
 function modNames(p){return [...new Set([...(p.ptm?.mods||[]).map(m=>m.name||('Delta '+m.mass)),...(p.ptm?.unknown||[])].map(x=>String(x).trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b))}
 function indexPSMs(){
   psmFileIndex=new Map();let groups=new Map(),names=new Set();
   psmStats=psms.map(p=>{
     if(!psmFileIndex.has(p.scan))psmFileIndex.set(p.scan,new Set());
     if(p.file)psmFileIndex.get(p.scan).add(basename(p.file));
-    let mods=modNames(p);mods.forEach(n=>names.add(n));
+    let mods=modNames(p),searchMods=[...new Set([...mods,/^(none|n\/a|unmodified|-)$/i.test(clean(p.mod))?'':clean(p.mod)])].filter(Boolean);searchMods.forEach(n=>names.add(n));
     let form=JSON.stringify([p.seq,p.charge,(p.ptm?.mods||[]).map(m=>[m.pos,m.mass]).sort((a,b)=>a[0]-b[0]||a[1]-b[1]),[...(p.ptm?.unknown||[])].sort()]);
     if(!groups.has(form))groups.set(form,new Set());
     let scan=p.spectrumID||p.scan;
     if(scan)groups.get(form).add(JSON.stringify([basename(p.file||''),String(scan)]));
-    return {mods,form};
+    return {mods,searchMods,form};
   });
   for(let st of psmStats)st.msCount=groups.get(st.form).size;
-  let old=val('modFilter');$('modFilter').innerHTML='<option value="">All modifications</option><option value="__none">Unmodified</option>'+[...names].sort((a,b)=>a.localeCompare(b)).map(n=>'<option value="'+esc(n)+'">'+esc(n)+'</option>').join('');
-  if([...$('modFilter').options].some(o=>o.value===old))$('modFilter').value=old;
+  modSuggestions=[...names].sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:'base'}));
+  closeModOptions();
 }
 function indexSpectra(){ssIndexIDs();scanIndex=new Map();spectra.forEach((s,i)=>{if(s.scan){if(!scanIndex.has(s.scan))scanIndex.set(s.scan,[]);scanIndex.get(s.scan).push(i)}})}
 function findSpectrum(p,i){if(manualLinks.has(i))return {index:manualLinks.get(i),reason:'Manual link'};if(p.spectrumID){const m=ssFindID(p);if(m)return m;}if(manualLinks.has(i))return {index:manualLinks.get(i),reason:'Manual link'};if(!p.scan)return {index:-1,reason:'No scan number in PSM'};let c=scanIndex.get(p.scan)||[];if(!c.length)return {index:-1,reason:'No spectrum for scan '+p.scan};if(p.file){let f=basename(p.file),exact=c.filter(j=>basename(spectra[j].file)===f||(!spectra[j].file&&basename(spectra[j].name)===f));if(exact.length===1)return {index:exact[0],reason:'File + scan'};if(exact.length>1)return {index:-1,reason:'Multiple spectra with same file and scan; link manually'};let un=c.filter(j=>!spectra[j].file);if(c.length===1&&un.length===1){if((psmFileIndex.get(p.scan)?.size||0)<=1)return {index:c[0],reason:'Unique scan; source filename unverified'}}return {index:-1,reason:'Source file mismatch or ambiguous scan; link manually'}}if(c.length===1)return {index:c[0],reason:'Unique scan; source filename unverified'};return {index:-1,reason:'Ambiguous scan; link manually'}}
@@ -107,11 +113,15 @@ let geo=null;if(specOn){let peaks=d?.peaks||[],max=d?.max||0,relative=val('norm'
 return {svg:`<svg xmlns="${NS}" width="${W}" height="${height}" viewBox="0 0 ${W} ${height}" font-family="${esc(font)}" fill="${ink}" role="img" aria-label="MS/MS spectrum and peptide cleavage map">${out.join('')}</svg>`,geo,width:W,height}}
 function updateList(reset=false){
   if(reset)page=0;
-  let q=val('search').toLowerCase(),mf=val('matchFilter'),mod=val('modFilter'),min=val('msMin')===''?null:Number(val('msMin')),max=val('msMax')===''?null:Number(val('msMax'));
+  let q=val('search').toLowerCase(),mf=val('matchFilter'),mod=val('modFilter').trim().toLowerCase(),min=val('msMin')===''?null:Number(val('msMin')),max=val('msMax')===''?null:Number(val('msMax'));
   shown=psms.map((p,i)=>i).filter(i=>{
     let p=psms[i],st=psmStats[i]||{mods:[],msCount:0};
     if(q&&![p.seq,p.id,p.scan,p.file,p.protein,p.mod,...st.mods].some(v=>String(v??'').toLowerCase().includes(q)))return false;
-    if(mod&&(mod==='__none'?(st.mods.length>0):!st.mods.includes(mod)))return false;
+    if(mod){
+      let values=st.searchMods||st.mods||[];
+      if(mod==='unmodified'){if(values.length)return false}
+      else if(!values.some(v=>String(v).toLowerCase().includes(mod)))return false;
+    }
     if(min!==null&&st.msCount<min||max!==null&&st.msCount>max)return false;
     if(mf!=='all'&&((mf==='matched')!==(findSpectrum(p,i).index>=0)))return false;
     return true;
@@ -177,9 +187,35 @@ function download(name,blob){let url=URL.createObjectURL(blob),a=document.create
 function csvCell(s){let v=String(s??'');return '"'+v.replace(/"/g,'""')+'"'}
 $('loadPSM').onclick=()=>$('psmFile').click();$('loadSpec').onclick=()=>$('specFile').click();$('psmFile').onchange=async e=>{let f=e.target.files[0];if(!f)return;try{let parsed=await readExtendedPSMFile(f);if(!parsed){e.target.value="";return}if(demo)resetData();psms=parsed;indexPSMs();current=-1;offsets.clear();manualLinks.clear();manualPTMs.clear();updateList(true);select(0);msg('Loaded '+psms.length+' PSMs')}catch(err){msg(err.message)}e.target.value=''};$('specFile').onchange=async e=>{let files=[...e.target.files];if(!files.length)return;try{let all=[],errors=[];for(let f of files){try{let a=await readExtendedSpectrumFile(f);all.push(...a)}catch(err){errors.push(f.name+': '+err.message)}}if(!all.length)throw Error(errors.join('; '));if(demo)resetData();spectra.push(...all);indexSpectra();updateSpecSelect();updateList();render();if(current>=0)ssEnsureSpectrum(current);msg('Loaded '+all.length+' spectra'+(errors.length?'; skipped '+errors.join('; '):''))}catch(err){msg(err.message)}e.target.value=''};
 $('clear').onclick=()=>{if(!psms.length&&!spectra.length||confirm('Clear all imported data?'))resetData()};$('demo').onclick=()=>{if(!psms.length&&!spectra.length||demo||confirm('Replace current data with simulated demo?'))loadDemo()};$('search').oninput=()=>updateList(true);$('matchFilter').onchange=()=>updateList(true);
-$('modFilter').onchange=()=>updateList(true);
+let modInput=$('modFilter'),modActive=-1;
+function closeModOptions(){let list=$('modOptions');list.hidden=true;modActive=-1;$('modFilter').setAttribute('aria-expanded','false');$('modFilter').removeAttribute('aria-activedescendant')}
+function showModOptions(){
+  let q=modInput.value.trim().toLowerCase(),list=$('modOptions');
+  let options=[...modSuggestions,...(psmStats.some(st=>!(st.searchMods||st.mods).length)?['Unmodified']:[])].filter(n=>n.toLowerCase().includes(q));
+  modActive=-1;
+  list.innerHTML=options.map((n,i)=>`<div role="option" id="modOpt${i}" aria-selected="false" data-value="${esc(n)}">${esc(n)}</div>`).join('');
+  list.hidden=!options.length;modInput.setAttribute('aria-expanded',String(!!options.length));modInput.removeAttribute('aria-activedescendant');
+}
+function chooseMod(value){modInput.value=value;closeModOptions();updateList(true)}
+modInput.oninput=()=>{updateList(true);showModOptions()};
+modInput.onfocus=showModOptions;
+modInput.onclick=()=>{if($('modOptions').hidden)showModOptions()};
+modInput.onblur=closeModOptions;
+$('modOptions').onpointerdown=e=>e.preventDefault();
+$('modOptions').onclick=e=>{let opt=e.target.closest('[role=option]');if(opt)chooseMod(opt.dataset.value)};
+modInput.onkeydown=e=>{
+  let list=$('modOptions'),opts=[...list.querySelectorAll('[role=option]')];
+  if(e.key==='Escape'){closeModOptions();return}
+  if(e.key==='Enter'){e.preventDefault();if(!list.hidden&&modActive>=0)chooseMod(opts[modActive].dataset.value);else closeModOptions();return}
+  if(e.key!=='ArrowDown'&&e.key!=='ArrowUp')return;
+  e.preventDefault();if(list.hidden){showModOptions();opts=[...list.querySelectorAll('[role=option]')]}
+  if(!opts.length)return;
+  modActive=e.key==='ArrowDown'?Math.min(modActive+1,opts.length-1):Math.max(modActive-1,0);
+  opts.forEach((o,i)=>o.setAttribute('aria-selected',String(i===modActive)));
+  modInput.setAttribute('aria-activedescendant',opts[modActive].id);opts[modActive].scrollIntoView({block:'nearest'});
+};
 ['msMin','msMax'].forEach(id=>$(id).oninput=()=>updateList(true));
-$('resetFilters').onclick=()=>{['search','modFilter','msMin','msMax'].forEach(id=>$(id).value='');$('matchFilter').value='all';updateList(true)};
+$('resetFilters').onclick=()=>{['search','modFilter','msMin','msMax'].forEach(id=>$(id).value='');$('matchFilter').value='all';closeModOptions();updateList(true)};
 $('psmRows').onclick=e=>{let row=e.target.closest('tr[data-i]');if(row)select(Number(row.dataset.i))};
 document.querySelectorAll('th[data-sort]').forEach(el=>{let sort=()=>{let k=el.dataset.sort;sortDir=sortKey===k?-sortDir:1;sortKey=k;updateList(true);paintSelection()};el.onclick=sort;el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();sort()}}});
 $('prev').onclick=()=>navigate(-1);$('next').onclick=()=>navigate(1);
